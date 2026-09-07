@@ -1,3 +1,4 @@
+****Note: EPFR data in this package are perturbed, not the licensed data used in the article, and may not necessarily reproduce the reported results. Original data available under license from EPFR (https://isimarkets.com/epfr/).**
 
 ********Table 1. Impacts of climate policy on sustainable investments.********
 
@@ -34,7 +35,7 @@ foreach k in Renew cum_greentech	{
 																								replace D_`k'=-D_`k'
 																								}										
 keep iso year D_*
-****Merge the state capacity measure with 
+****Merge the state capacity measure with Fund flow data****
 joinby iso year using ClimateCapital_did, unm(using)
 capture erase StateChannel.txt
 foreach h in $emission		{												
@@ -81,6 +82,25 @@ reghdfe flow Ann Int*, a(id class#w cid#w) cluster(cid)
 outreg2 using ProfitChannel.txt, dec(3) ctitle("Both")								
 
 
+
+*******Figure 1(a) Trends******
+use Trend,clear
+global f ytitle("Sustainable asset under management (Trillion $)",c(dkgreen)) xtitle("") ytitle("Traditional asset under management (Trillion $)",axis(2)) legend(label(1 "Sustainable (left)") label(2 "Traditional (right)") position(11) ring(0) col(1) region(col(white))) 
+twoway(line EstAllocation Date if sri==1, lw(0.3) lc(dkgreen) yaxis(1)) (line EstAllocation Date  if sri==0, lw(0.5) lc(k) lp(shortdash) yaxis(2) ), $f
+graph export Trend.svg, replace
+
+
+
+***Figure 1(b) Heatmap of sri weight***
+use  Share_Heatmap, clear
+rename iso ADM0_A3
+joinby ADM0_A3 using db, unm(master)
+drop _merge
+global share "Share of sustainable assets under management (%)"
+format share %9.2f
+grmap share using coord, id(id) fcolor(Greens2) clnumber(20) title("Share of sustainable assets under management (%)") ocolor(none ..) graphregion(icolor(gs15))
+graph export $gdir\Map_Share.svg, replace
+
 *******Figure 1(c) Dynamic effects******
 use  ClimateCapital_did, clear
 ***earliest policy***
@@ -107,39 +127,98 @@ coefplot, keep(_Ann*) grid(none) vertical $f
 graph export Dynamic_flow.svg,replace	
 
 
-*******Figure 1(a) Trends******
-use WorldAggSRI,clear
-gen sri=(Filters=="SRI/ESG Funds Only")
-collapse (sum) EstAllocation FlowUSmill, by(sri Date)
-gen y=yofd(Date)
-global f ytitle("Sustainable asset under management (Trillion $)",c(dkgreen)) xtitle("") ytitle("Traditional asset under management (Trillion $)",axis(2)) legend(label(1 "Sustainable (left)") label(2 "Traditional (right)") position(11) ring(0) col(1) region(col(white))) 
-twoway(line EstAllocation Date if sri==1, lw(0.3) lc(dkgreen) yaxis(1)) (line EstAllocation Date  if sri==0, lw(0.5) lc(k) lp(shortdash) yaxis(2) ), $f
-graph export Trend.svg, replace
+***********Supplementary Information**************
 
-
-
-***Figure 1(a) Heatmap of sri weight***
+*****Table S1. Summary statistics.*****
 use  ClimateCapital_did, clear
-global key asset flow return
-**Sustainable assets as the end of 2021**
-gen latestAUM= EstAllocation if Date==22643
-collapse (sum) latestAUM (mean) $key, by(sri iso)
-***share of SRI**
-replace latestAUM=latestAUM/1000
-egen _x=sum( latestAUM), by(iso)
-gen share= latestAUM/_x*100
-keep if sri==1
-collapse (mean) share $key latestAUM, by(iso)
-rename iso ADM0_A3
-joinby ADM0_A3 using db, unm(master)
+global list flow return return_sd
+gen shock=(AnnETS>0|AnnTax>0)
+foreach k in $list {	
+						diff `k',p(shock) t(sri)
+						matrix A=.,.,.,.,.\r(mean_t0),r(se_t0),r(mean_c0),r(se_c0),r(diff0)\r(mean_t1),r(se_t1),r(mean_c1),r(se_c1),r(diff1)\.,.,.,.,r(did)
+						test _diff
+						local a=r(p)
+						ttest `k' if shock==0,by(sri)
+						local b=r(p)
+						ttest `k' if shock==1,by(sri)
+						local c=r(p)
+						matrix C=.,`b',`c',`a'
+						matrix D=A,C'
+						mat rownames D="`k'" "Before" "After" "DID"
+						if strmatch("`k'","asset")==1	{
+																matrix B=D
+															}
+													else	{
+																matrix B=B\D
+															}
+					}
+mat colnames B="Treatment:Mean" "SD" "Control:Mean" "SD" "Difference" "p-value" 
+cd $rdir
+putexcel set Result,sheet("Sum_DID",replace) modify
+putexcel A1=matrix(B),names
+
+
+*****Table S2. Robustness checks with alternative specifications.****
+use  ClimateCapital_did, clear
+**********Different fixed effects****
+reghdfe flow Ann, a(id class#cid#w) cluster(cid)
+outreg2 using Robust.txt, dec(3) addtext(SRI✕Class✕Economy,Y,Class✕Economy✕Week,Y)	
+reghdfe flow Ann, a(id class#m cid#m) cluster(cid)
+outreg2 using Robust.txt, dec(3) addtext(SRI✕Class✕Economy,Y,Class✕Month,Y,Economy✕Month, Y)
+reghdfe flow Ann, a(id cid#w) cluster(cid)
+outreg2 using Robust.txt, dec(3) addtext(SRI✕Class✕Economy,Y,Economy✕Week, Y)	
+reghdfe flow Ann, a(id w) cluster(cid)
+outreg2 using Robust.txt, dec(3) addtext(SRI✕Class✕Economy,Y,Week, Y)
+*****Losse fixed effects to obtain coefficient for Sustainable indicator and policy indicator**
+reghdfe flow Ann sri, a(class#cid class#w cid#w)
+outreg2 using Robust.txt, dec(3) addtext(Class✕Week, Y, Economy✕Week, Y)
+gen CP=(AnnETS>0|AnnTax>0)
+reghdfe flow Ann sri CP, a(class#cid class#w)
+outreg2 using Robust.txt, dec(3) addtext(Class✕Week,Y)  
+****alternative standard error and clustering****
+reghdfe flow Ann, a(id class#w cid#w) cluster(cid#year)
+outreg2 using Robust.txt, dec(3) replace
+reghdfe flow Ann CP, a(id class#w cid#w) vce(dkraay 4)
+outreg2 using Robust.txt, dec(3)
+****Tobit***
+tobit flow Ann, ul(10000)
+outreg2 using Robust.txt, dec(3)
+
+
+****Table S3. Robustness checks across asset classes.****
+use  ClimateCapital_did, clear
+foreach s in Equity Bond {
+							reghdfe flow Ann if AssetClass=="`s'", a(id cid#w) cluster(cid)
+							outreg2 using Class.txt, dec(3) ctitle("`s'")
+						}
+reghdfe flow Ann L.flow L.return L.flow_sd L.return_sd, a(id class#cid#w) cluster(cid)
+outreg2 using Class.txt, dec(3) ctitle("Full")
+
+
+****Table S4. Stringency of climate policy.****						
+use  ClimateCapital_did, clear
+joinby iso year using CarbonCost_Tax, unm(master)
 drop _merge
-global key asset share latestAUM
-global asset "Sustainable asset growth (%)"
-global latestAUM "Sustainable asset under management (B$)"
-global share "Share of sustainable assets under management (%)"
-foreach k in $key		{
-									format `k' %9.2f
-									grmap `k' using coord, id(id) fcolor(Greens2) clnumber(20) title(${`k'}) ocolor(none ..) graphregion(icolor(gs15))
-									graph export $gdir\Map_`k'.svg, replace
-								}
-	
+***Deal with EU members***
+joinby iso using EUlist, unm(master)
+replace iso="EUR" if (_merge==3&Date>join)
+drop _merge
+joinby iso year using CarbonCost_ETS, unm(master)
+capture erase  Stringency.txt
+global cost CarbonPriceTax CarbonPriceETS
+foreach h in $cost	{
+						preserve
+						duplicates drop iso year, force
+						sum `h', d
+						restore
+						gen _d=(`h'>r(p50))
+						gen _Int=Ann*_d
+						reghdfe flow Ann _Int*, a(id class#w cid#w) cluster(cid)
+						outreg2 using Stringency.txt, dec(3) ctitle("`h'")
+						drop _*
+					}
+***Decompose policy by adoption level/coverage***					
+gen _onlySubNational=sri*((AnnETS_S>0&AnnETS_N==0)|(AnnTax_S>0&AnnTax_N==0))
+gen _both=sri*((AnnETS==2|AnnTax==2)|(AnnETS_S>0&AnnTax_N>0)|(AnnTax_S>0&AnnETS_N>0))
+reghdfe flow Ann _*National _both, a(id class#w cid#w) cluster(cid)
+outreg2 using Stringency.txt, dec(3) ctitle("AdoptionLevel")
